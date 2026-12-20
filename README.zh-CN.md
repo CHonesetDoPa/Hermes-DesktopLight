@@ -22,7 +22,8 @@ Hermes Desktop Light 是基于官方 [NousResearch Hermes Agent](https://github.
 - 连接部署在远程服务器上的 Hermes Gateway。
 - 使用 ZIP 便携压缩包分发。
 - 不提供 MSIX 安装包。
-- 通过 GitHub Actions 自动构建和发布。
+- 通过 GitHub Actions 每日检查 Hermes 官方最新 Release；如果对应上游 commit 尚未打包，则自动构建并发布。
+- 仍可通过 GitHub Actions 手动触发构建。
 
 ## 下载
 

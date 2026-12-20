@@ -2,6 +2,9 @@
 name: Build Hermes Desktop Light
 
 on:
+  schedule:
+    - cron: "17 5 * * *"
+
   workflow_dispatch:
     inputs:
       source_ref:
@@ -24,8 +27,79 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  resolve-upstream-release:
+    name: Check latest upstream release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      source_ref: ${{ steps.source.outputs.source_ref }}
+      expected_sha: ${{ steps.source.outputs.expected_sha }}
+      already_released: ${{ steps.source.outputs.already_released }}
+
+    steps:
+      - name: Resolve source and check for an existing release
+        id: source
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MANUAL_SOURCE_REF: ${{ inputs.source_ref }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          expected_sha=""
+          already_released=false
+
+          if [[ "$EVENT_NAME" == "schedule" ]]; then
+            release_json=$(curl --fail --silent --show-error --retry 3 --retry-all-errors \
+              https://api.github.com/repos/NousResearch/hermes-agent/releases/latest)
+            source_ref=$(jq -er '.tag_name | strings | select(length > 0)' <<< "$release_json")
+            encoded_ref=$(jq -rn --arg ref "$source_ref" '$ref | @uri')
+            expected_sha=$(curl --fail --silent --show-error --retry 3 --retry-all-errors \
+              "https://api.github.com/repos/NousResearch/hermes-agent/commits/$encoded_ref" |
+              jq -er '.sha')
+
+            page=1
+            while true; do
+              releases=$(curl --fail --silent --show-error --retry 3 --retry-all-errors \
+                -H "Accept: application/vnd.github+json" \
+                -H "Authorization: Bearer $GH_TOKEN" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=100&page=$page")
+
+              if jq -e --arg sha "$expected_sha" \
+                'any(.[]; ((.body // "") | contains($sha)))' <<< "$releases" >/dev/null; then
+                already_released=true
+                break
+              fi
+
+              release_count=$(jq 'length' <<< "$releases")
+              if (( release_count < 100 )); then
+                break
+              fi
+              page=$((page + 1))
+            done
+
+            if [[ "$already_released" == "true" ]]; then
+              echo "Upstream commit $expected_sha has already been released."
+            else
+              echo "Latest upstream release $source_ref ($expected_sha) has not been packaged."
+            fi
+          else
+            source_ref="${MANUAL_SOURCE_REF:-main}"
+          fi
+
+          {
+            echo "source_ref=$source_ref"
+            echo "expected_sha=$expected_sha"
+            echo "already_released=$already_released"
+          } >> "$GITHUB_OUTPUT"
+
   build-windows:
     name: Build Windows x64 Light ZIP
+    needs: resolve-upstream-release
+    if: needs.resolve-upstream-release.outputs.already_released != 'true'
     runs-on: windows-2022
     timeout-minutes: 180
 
@@ -39,17 +113,24 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: NousResearch/hermes-agent
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ needs.resolve-upstream-release.outputs.source_ref }}
           path: hermes-source
           fetch-depth: 0
 
       - name: Resolve source commit
         id: source
+        env:
+          SOURCE_REF: ${{ needs.resolve-upstream-release.outputs.source_ref }}
+          EXPECTED_SOURCE_SHA: ${{ needs.resolve-upstream-release.outputs.expected_sha }}
         shell: pwsh
         run: |
           $sha = git -C hermes-source rev-parse HEAD
           $short = $sha.Substring(0, 7)
-          $ref = "${{ inputs.source_ref }}"
+          $ref = $env:SOURCE_REF
+
+          if ($env:EXPECTED_SOURCE_SHA -and $sha -ne $env:EXPECTED_SOURCE_SHA) {
+            throw "Checked out commit $sha does not match expected upstream commit $($env:EXPECTED_SOURCE_SHA)."
+          }
 
           "sha=$sha" >> $env:GITHUB_OUTPUT
           "short_sha=$short" >> $env:GITHUB_OUTPUT
@@ -79,9 +160,11 @@ jobs:
       - name: Build official Hermes Desktop Light
         shell: pwsh
         working-directory: hermes-source
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
         run: |
           python scripts/bundles/desktop.py `
-            --commit=${{ steps.source.outputs.sha }} `
+            "--commit=$env:SOURCE_SHA" `
             --variant=light
 
       # Package the already-built Light desktop as an unpacked app.
@@ -151,6 +234,7 @@ jobs:
           WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BUILD_REPOSITORY: ${{ github.repository }}
           RELEASE_NAME: ${{ inputs.release_name }}
+          TRIGGER_EVENT: ${{ github.event_name }}
         run: |
           $templatePath = Join-Path $env:GITHUB_WORKSPACE "release.md"
 
@@ -174,6 +258,8 @@ jobs:
 
           if ($env:RELEASE_NAME) {
             "release_name=$($env:RELEASE_NAME)" >> $env:GITHUB_OUTPUT
+          } elseif ($env:TRIGGER_EVENT -eq "schedule") {
+            "release_name=Hermes Desktop Light Windows ($($env:SOURCE_REF))" >> $env:GITHUB_OUTPUT
           } else {
             "release_name=Hermes Desktop Light Windows ($($env:SHORT_SHA))" >> $env:GITHUB_OUTPUT
           }
