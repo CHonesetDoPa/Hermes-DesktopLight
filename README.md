@@ -22,7 +22,8 @@ It is designed for users who already run Hermes Agent on a remote Linux server o
 - Connects to a remote Hermes Gateway.
 - Distributed as a portable ZIP archive.
 - No MSIX installation package.
-- Automated builds and releases through GitHub Actions.
+- Checks the latest official Hermes release daily and automatically builds and publishes it if that upstream commit has not been packaged yet.
+- Manual builds remain available through GitHub Actions.
 
 ## Download
 

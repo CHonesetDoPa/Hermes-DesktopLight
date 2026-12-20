@@ -27,7 +27,7 @@ Unofficial community-built portable version of Hermes Desktop Light.
 
 Download:
 
-**Hermes-Desktop-Light-Windows-x64.zip**
+**Hermes-DesktopLight-Windows-x64.zip**
 
 ## Installation
 
