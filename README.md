@@ -1,13 +1,13 @@
 
 # Hermes Desktop Light
 
-**A lightweight Windows portable desktop client for connecting to a remote Hermes Agent.**
+**A lightweight portable desktop client for connecting to a remote Hermes Agent.**
 
-[![Build Light](https://github.com/CHonesetDoPa/Hermes-DesktopLight/actions/workflows/uild-desktop-light-windows.yml/badge.svg)](https://github.com/CHonesetDoPa/Hermes-DesktopLight/actions/workflows/uild-desktop-light-windows.yml)
+[![Build Light](https://github.com/CHonesetDoPa/Hermes-DesktopLight/actions/workflows/build-desktop-light.yml/badge.svg)](https://github.com/CHonesetDoPa/Hermes-DesktopLight/actions/workflows/build-desktop-light.yml)
 
-Hermes Desktop Light is an unofficial community-built Windows x64 desktop package based on the official [NousResearch Hermes Agent](https://github.com/NousResearch/hermes-agent) project.
+Hermes Desktop Light is an unofficial community-built desktop package for Windows (x64, arm64) and Linux (x64, arm64), based on the official [NousResearch Hermes Agent](https://github.com/NousResearch/hermes-agent) project.
 
-It is designed for users who already run Hermes Agent on a remote Linux server or VPS. The Windows computer acts as a desktop client, while the Hermes Agent and Gateway run on the remote server.
+It is designed for users who already run Hermes Agent on a remote Linux server or VPS. The local computer acts as a desktop client, while the Hermes Agent and Gateway run on the remote server.
 
 > This is an unofficial community build. It is not an official NousResearch release.
 
@@ -15,25 +15,29 @@ It is designed for users who already run Hermes Agent on a remote Linux server o
 
 ## Features
 
-- Windows 10 / 11 x64 desktop application.
+- Windows 10 / 11 (x64 and arm64) portable ZIP, and Linux (x64 and arm64) AppImage.
 - Based on the official Hermes Desktop source code.
 - Built using the official `light` variant.
 - Designed for remote-only operation.
 - Connects to a remote Hermes Gateway.
-- Distributed as a portable ZIP archive.
 - No MSIX installation package.
 - Checks the latest official Hermes release daily and automatically builds and publishes it if that upstream commit has not been packaged yet.
 - Manual builds remain available through GitHub Actions.
 
 ## Download
 
-Visit the [Releases](../../releases) page and download:
+Visit the [Releases](../../releases) page and download the package for your platform:
 
-**Hermes-DesktopLight-Windows-x64.zip**
+- **Hermes-DesktopLight-Windows-x64.zip**
+- **Hermes-DesktopLight-Windows-arm64.zip**
+- **Hermes-DesktopLight-Linux-x64.AppImage**
+- **Hermes-DesktopLight-Linux-arm64.AppImage**
 
 ### Installation
 
-1. Download the Windows x64 ZIP archive.
+#### Windows (portable ZIP)
+
+1. Download the Windows ZIP archive for your architecture (x64 or arm64).
 2. Extract it to a folder of your choice.
 3. Run `Hermes.exe`.
 4. Configure your remote Hermes Gateway connection.
@@ -41,11 +45,19 @@ Visit the [Releases](../../releases) page and download:
 
 No MSIX installation is required.
 
+#### Linux (AppImage)
+
+1. Download the Linux AppImage for your architecture (x64 or arm64).
+2. Make it executable: `chmod +x Hermes-DesktopLight-Linux-x64.AppImage`.
+3. Run it and configure your remote Hermes Gateway connection.
+
+If the AppImage cannot mount on your system, run it with `--appimage-extract-and-run`.
+
 ## Requirements
 
-### Windows client
+### Desktop client
 
-- Windows 10 or Windows 11, 64-bit.
+- Windows 10 / 11 or a Linux desktop with FUSE (for AppImage).
 - Network access to your remote Hermes Gateway.
 - A supported Hermes Desktop environment.
 
@@ -64,7 +76,7 @@ No MSIX installation is required.
 - The application is based on the official Hermes Agent source code.
 - The `light` variant is intended for remote-only operation.
 - The intended design is to keep Hermes Agent and its runtime on the remote server.
-- A successful CI build does not by itself prove that the application never attempts to install a local runtime. First-launch behavior should be tested on a clean Windows machine.
+- A successful CI build does not by itself prove that the application never attempts to install a local runtime. First-launch behavior should be tested on a clean machine.
 - Compatibility depends on the selected upstream source version.
 
 ## License and upstream project

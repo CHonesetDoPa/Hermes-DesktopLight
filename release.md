@@ -1,5 +1,5 @@
 
-# Hermes Desktop Light - Windows x64
+# Hermes Desktop Light
 
 Unofficial community-built portable version of Hermes Desktop Light.
 
@@ -11,13 +11,12 @@ Unofficial community-built portable version of Hermes Desktop Light.
 | Source ref | {{SOURCE_REF}} |
 | Commit | `{{SOURCE_COMMIT}}` |
 | Build date | {{BUILD_DATE}} |
-| Platform | Windows x64 |
 | Variant | Light |
-| Package | Portable ZIP |
+| Targets | Windows x64 / arm64 (portable ZIP), Linux x64 / arm64 (AppImage) |
 
 ## Features
 
-- Native Windows desktop application.
+- Native desktop application (Windows and Linux).
 - Remote-only Light variant.
 - No bundled local Hermes Agent payload.
 - No bundled Python runtime.
@@ -25,13 +24,13 @@ Unofficial community-built portable version of Hermes Desktop Light.
 
 ## Download
 
-Download:
-
-**Hermes-DesktopLight-Windows-x64.zip**
+{{ARTIFACTS}}
 
 ## Installation
 
-1. Download the ZIP file.
+### Windows (portable ZIP)
+
+1. Download the `Hermes-DesktopLight-Windows-x64.zip` or `Hermes-DesktopLight-Windows-arm64.zip` archive for your architecture.
 2. Extract the ZIP to any directory.
 3. Open the extracted directory.
 4. Run `Hermes.exe`.
@@ -39,9 +38,17 @@ Download:
 
 No installer is required.
 
+### Linux (AppImage)
+
+1. Download the `Hermes-DesktopLight-Linux-x64.AppImage` or `Hermes-DesktopLight-Linux-arm64.AppImage` file for your architecture.
+2. Make it executable: `chmod +x Hermes-DesktopLight-Linux-<arch>.AppImage`.
+3. Run it and configure the remote Gateway connection.
+
+If the AppImage cannot mount on your system, run it with `--appimage-extract-and-run`.
+
 ## Requirements
 
-- Windows x64.
+- Windows 10 / 11 (x64 or arm64), or a Linux desktop with FUSE (AppImage).
 - A reachable remote Hermes Gateway.
 - Network access to your remote Hermes server.
 

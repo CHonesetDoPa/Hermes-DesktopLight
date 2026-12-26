@@ -1,0 +1,493 @@
+name: Build Hermes Desktop Light
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Official Hermes source branch, tag, or commit"
+        required: true
+        default: "main"
+        type: string
+
+      release_name:
+        description: "Optional GitHub Release name"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-light-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve-upstream-release:
+    name: Check latest upstream release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      source_ref: ${{ steps.source.outputs.source_ref }}
+      expected_sha: ${{ steps.source.outputs.expected_sha }}
+      already_released: ${{ steps.source.outputs.already_released }}
+
+    steps:
+      - name: Resolve source and check for an existing release
+        id: source
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MANUAL_SOURCE_REF: ${{ inputs.source_ref }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          expected_sha=""
+          already_released=false
+
+          if [[ "$EVENT_NAME" == "schedule" ]]; then
+            release_json=$(curl --fail --silent --show-error --retry 3 --retry-all-errors \
+              https://api.github.com/repos/NousResearch/hermes-agent/releases/latest)
+            source_ref=$(jq -er '.tag_name | strings | select(length > 0)' <<< "$release_json")
+            encoded_ref=$(jq -rn --arg ref "$source_ref" '$ref | @uri')
+            expected_sha=$(curl --fail --silent --show-error --retry 3 --retry-all-errors \
+              "https://api.github.com/repos/NousResearch/hermes-agent/commits/$encoded_ref" |
+              jq -er '.sha')
+
+            page=1
+            while true; do
+              releases=$(curl --fail --silent --show-error --retry 3 --retry-all-errors \
+                -H "Accept: application/vnd.github+json" \
+                -H "Authorization: Bearer $GH_TOKEN" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=100&page=$page")
+
+              if jq -e --arg sha "$expected_sha" \
+                'any(.[]; ((.body // "") | contains($sha)))' <<< "$releases" >/dev/null; then
+                already_released=true
+                break
+              fi
+
+              release_count=$(jq 'length' <<< "$releases")
+              if (( release_count < 100 )); then
+                break
+              fi
+              page=$((page + 1))
+            done
+
+            if [[ "$already_released" == "true" ]]; then
+              echo "Upstream commit $expected_sha has already been released."
+            else
+              echo "Latest upstream release $source_ref ($expected_sha) has not been packaged."
+            fi
+          else
+            source_ref="${MANUAL_SOURCE_REF:-main}"
+            encoded_ref=$(jq -rn --arg ref "$source_ref" '$ref | @uri')
+            expected_sha=$(curl --fail --silent --show-error --retry 3 --retry-all-errors \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/NousResearch/hermes-agent/commits/$encoded_ref" |
+              jq -er '.sha')
+
+            if [[ -z "$expected_sha" ]]; then
+              echo "Could not resolve $source_ref to a commit." >&2
+              exit 1
+            fi
+            echo "Manual build: $source_ref resolved to $expected_sha"
+          fi
+
+          {
+            echo "source_ref=$source_ref"
+            echo "expected_sha=$expected_sha"
+            echo "already_released=$already_released"
+          } >> "$GITHUB_OUTPUT"
+
+  build-windows:
+    name: Build Windows ${{ matrix.arch }} Light ZIP
+    needs: resolve-upstream-release
+    if: needs.resolve-upstream-release.outputs.already_released != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2022
+            unpacked: win-unpacked
+          - arch: arm64
+            runner: windows-11-arm
+            unpacked: win-arm64-unpacked
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+
+    steps:
+      # Checkout this repository: it contains release.md.
+      - name: Checkout release repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Checkout the actual Hermes source repository.
+      - name: Checkout official Hermes source
+        uses: actions/checkout@v4
+        with:
+          repository: NousResearch/hermes-agent
+          ref: ${{ needs.resolve-upstream-release.outputs.expected_sha }}
+          path: hermes-source
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve source commit
+        id: source
+        env:
+          SOURCE_REF: ${{ needs.resolve-upstream-release.outputs.source_ref }}
+          EXPECTED_SOURCE_SHA: ${{ needs.resolve-upstream-release.outputs.expected_sha }}
+        shell: pwsh
+        run: |
+          $sha = git -C hermes-source rev-parse HEAD
+          $short = $sha.Substring(0, 7)
+          $ref = $env:SOURCE_REF
+
+          if ($env:EXPECTED_SOURCE_SHA -and $sha -ne $env:EXPECTED_SOURCE_SHA) {
+            throw "Checked out commit $sha does not match expected upstream commit $($env:EXPECTED_SOURCE_SHA)."
+          }
+
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "short_sha=$short" >> $env:GITHUB_OUTPUT
+          "source_ref=$ref" >> $env:GITHUB_OUTPUT
+
+          Write-Host "Source ref: $ref"
+          Write-Host "Source commit: $sha"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "12.15.0"
+
+      - name: Show build source
+        shell: pwsh
+        run: |
+          git -C hermes-source status --short
+          git -C hermes-source log -1 --oneline
+
+      # Official full desktop build preparation.
+      # Light is the remote-only variant.
+      - name: Build official Hermes Desktop Light
+        shell: pwsh
+        working-directory: hermes-source
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          python scripts/bundles/desktop.py `
+            "--commit=$env:SOURCE_SHA" `
+            --variant=light
+
+      # Package the already-built Light desktop as an unpacked app.
+      # pnpm run pack uses electron-builder's --dir mode, not an installer.
+      - name: Package unpacked Windows application
+        shell: pwsh
+        working-directory: hermes-source
+        run: |
+          pnpm --filter hermes run pack
+
+      - name: Locate and validate portable application
+        id: app
+        shell: pwsh
+        env:
+          ARCH: ${{ matrix.arch }}
+          UNPACKED_DIR: ${{ matrix.unpacked }}
+        run: |
+          $releaseDir = Join-Path $env:GITHUB_WORKSPACE "hermes-source/apps/desktop/release"
+
+          if (!(Test-Path $releaseDir)) {
+            throw "Desktop release directory not found: $releaseDir"
+          }
+
+          $exe = Get-ChildItem -Path $releaseDir -Filter "Hermes.exe" -Recurse -File |
+            Where-Object { $_.FullName -match [regex]::Escape($env:UNPACKED_DIR) } |
+            Select-Object -First 1
+
+          if (!$exe) {
+            throw "Hermes.exe was not found in the $($env:UNPACKED_DIR) directory."
+          }
+
+          $appDir = $exe.Directory.FullName
+          $stageDir = Join-Path $env:GITHUB_WORKSPACE "portable-stage"
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+          Copy-Item -Path (Join-Path $appDir "*") -Destination $stageDir -Recurse -Force
+
+          if (!(Test-Path (Join-Path $stageDir "Hermes.exe"))) {
+            throw "Hermes.exe missing from portable staging directory."
+          }
+
+          # Basic payload checks. These do not replace a clean-machine runtime test.
+          $pythonFiles = Get-ChildItem $stageDir -Recurse -File |
+            Where-Object {
+              $_.Name -match '^(python|python3)(\.exe)?$' -or
+              $_.FullName -match '\\(python|python3|site-packages)\\'
+            }
+
+          if ($pythonFiles) {
+            throw "Possible Python runtime found in Light package."
+          }
+
+          $zip = Join-Path $env:GITHUB_WORKSPACE "Hermes-DesktopLight-Windows-$($env:ARCH).zip"
+
+          if (Test-Path $zip) {
+            Remove-Item $zip -Force
+          }
+
+          Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zip -CompressionLevel Optimal
+
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+          Write-Host "Portable ZIP created: $zip"
+
+      - name: Upload portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: ${{ steps.app.outputs.zip }}
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux ${{ matrix.arch }} Light AppImage
+    needs: resolve-upstream-release
+    if: needs.resolve-upstream-release.outputs.already_released != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout release repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout official Hermes source
+        uses: actions/checkout@v4
+        with:
+          repository: NousResearch/hermes-agent
+          ref: ${{ needs.resolve-upstream-release.outputs.expected_sha }}
+          path: hermes-source
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve source commit
+        id: source
+        env:
+          SOURCE_REF: ${{ needs.resolve-upstream-release.outputs.source_ref }}
+          EXPECTED_SOURCE_SHA: ${{ needs.resolve-upstream-release.outputs.expected_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(git -C hermes-source rev-parse HEAD)
+          short=${sha:0:7}
+
+          if [[ -n "$EXPECTED_SOURCE_SHA" && "$sha" != "$EXPECTED_SOURCE_SHA" ]]; then
+            echo "Checked out commit $sha does not match expected upstream commit $EXPECTED_SOURCE_SHA." >&2
+            exit 1
+          fi
+
+          {
+            echo "sha=$sha"
+            echo "short_sha=$short"
+            echo "source_ref=$SOURCE_REF"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Source ref: $SOURCE_REF"
+          echo "Source commit: $sha"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "12.15.0"
+
+      - name: Install Linux build dependencies
+        run: |
+          set -euxo pipefail
+          alsa_package=libasound2
+          if apt-cache show libasound2t64 >/dev/null 2>&1; then
+            alsa_package=libasound2t64
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            build-essential ca-certificates cmake file git libatomic1 libgbm1 \
+            libgtk-3-0 libnss3 libx11-dev libxi-dev libxkbcommon0 libxtst6 \
+            rustc xz-utils zstd "$alsa_package"
+
+      - name: Show build source
+        run: |
+          git -C hermes-source status --short
+          git -C hermes-source log -1 --oneline
+
+      - name: Build official Hermes Desktop Light
+        working-directory: hermes-source
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          python3 scripts/bundles/desktop.py \
+            "--commit=$SOURCE_SHA" \
+            --variant=light
+
+      - name: Locate and validate AppImage
+        id: app
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          images=(hermes-source/apps/desktop/release/*.AppImage)
+
+          if [ "${#images[@]}" -ne 1 ]; then
+            echo "Expected exactly one AppImage under hermes-source/apps/desktop/release, found ${#images[@]}." >&2
+            ls -la hermes-source/apps/desktop/release >&2 || true
+            exit 1
+          fi
+
+          dest="$GITHUB_WORKSPACE/Hermes-DesktopLight-Linux-$ARCH.AppImage"
+          cp "${images[0]}" "$dest"
+          chmod +x "$dest"
+
+          "appimage=$dest" >> "$GITHUB_OUTPUT"
+          echo "AppImage created: $dest"
+
+      - name: Upload AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: ${{ steps.app.outputs.appimage }}
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [resolve-upstream-release, build-windows, build-linux]
+    if: ${{ !cancelled() && needs.resolve-upstream-release.outputs.already_released != 'true' && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout release repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Validate release assets
+        run: |
+          set -euo pipefail
+          expected=(
+            Hermes-DesktopLight-Linux-arm64.AppImage
+            Hermes-DesktopLight-Linux-x64.AppImage
+            Hermes-DesktopLight-Windows-arm64.zip
+            Hermes-DesktopLight-Windows-x64.zip
+          )
+          missing=0
+          for name in "${expected[@]}"; do
+            if [ ! -s "dist/$name" ]; then
+              echo "Missing release asset: $name" >&2
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Refusing to publish an incomplete release." >&2
+            ls -la dist >&2 || true
+            exit 1
+          fi
+          ls -la dist
+
+      - name: Generate release notes
+        id: notes
+        env:
+          SOURCE_REF: ${{ needs.resolve-upstream-release.outputs.source_ref }}
+          EXPECTED_SOURCE_SHA: ${{ needs.resolve-upstream-release.outputs.expected_sha }}
+          BUILD_DATE: ${{ github.run_started_at }}
+          WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BUILD_REPOSITORY: ${{ github.repository }}
+          RELEASE_NAME: ${{ inputs.release_name }}
+          TRIGGER_EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import pathlib
+
+          source_ref = os.environ["SOURCE_REF"]
+          sha = os.environ["EXPECTED_SOURCE_SHA"]
+          if not sha:
+              raise SystemExit("expected upstream commit SHA is missing")
+
+          dist = pathlib.Path("dist")
+          artifacts = sorted(p.name for p in dist.iterdir() if p.is_file())
+          if not artifacts:
+              raise SystemExit("no release artifacts were downloaded")
+
+          template = pathlib.Path("release.md").read_text(encoding="utf-8")
+          replacements = {
+              "{{SOURCE_REF}}": source_ref,
+              "{{SOURCE_COMMIT}}": sha,
+              "{{SHORT_SHA}}": sha[:7],
+              "{{BUILD_DATE}}": os.environ["BUILD_DATE"],
+              "{{WORKFLOW_URL}}": os.environ["WORKFLOW_URL"],
+              "{{BUILD_REPOSITORY}}": os.environ["BUILD_REPOSITORY"],
+              "{{ARTIFACTS}}": "\n".join(f"- **{name}**" for name in artifacts),
+          }
+          notes = template
+          for marker, value in replacements.items():
+              notes = notes.replace(marker, value)
+          pathlib.Path("release-notes.md").write_text(notes, encoding="utf-8")
+
+          tag = (
+              f"desktop-light-{sha[:7]}-"
+              f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+          )
+          name = os.environ.get("RELEASE_NAME", "").strip()
+          if not name:
+              if os.environ.get("TRIGGER_EVENT") == "schedule":
+                  name = f"Hermes Desktop Light ({source_ref})"
+              else:
+                  name = f"Hermes Desktop Light ({sha[:7]})"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+              handle.write(f"release_tag={tag}\n")
+              handle.write(f"release_name={name}\n")
+          PY
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.notes.outputs.release_tag }}
+          name: ${{ steps.notes.outputs.release_name }}
+          body_path: release-notes.md
+          files: dist/*
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
