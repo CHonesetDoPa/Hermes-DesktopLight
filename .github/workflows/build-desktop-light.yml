@@ -371,7 +371,7 @@ jobs:
           cp "${images[0]}" "$dest"
           chmod +x "$dest"
 
-          "appimage=$dest" >> "$GITHUB_OUTPUT"
+          echo "appimage=$dest" >> "$GITHUB_OUTPUT"
           echo "AppImage created: $dest"
 
       - name: Upload AppImage
