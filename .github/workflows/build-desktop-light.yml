@@ -433,12 +433,12 @@ jobs:
           WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BUILD_REPOSITORY: ${{ github.repository }}
           RELEASE_NAME: ${{ inputs.release_name }}
-          TRIGGER_EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
           import os
           import pathlib
+          import re
 
           source_ref = os.environ["SOURCE_REF"]
           sha = os.environ["EXPECTED_SOURCE_SHA"]
@@ -471,7 +471,10 @@ jobs:
           )
           name = os.environ.get("RELEASE_NAME", "").strip()
           if not name:
-              if os.environ.get("TRIGGER_EVENT") == "schedule":
+              if re.fullmatch(
+                  r"v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?",
+                  source_ref,
+              ):
                   name = f"Hermes Desktop Light ({source_ref})"
               else:
                   name = f"Hermes Desktop Light ({sha[:7]})"
