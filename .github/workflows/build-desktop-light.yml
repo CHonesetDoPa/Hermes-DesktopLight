@@ -252,10 +252,30 @@ jobs:
           "zip=$zip" >> $env:GITHUB_OUTPUT
           Write-Host "Portable ZIP created: $zip"
 
-      - name: Upload portable ZIP
+      - name: Upload portable ZIP (attempt 1)
+        id: upload-windows-1
         uses: actions/upload-artifact@v4
         with:
-          name: windows-${{ matrix.arch }}
+          name: windows-${{ matrix.arch }}-attempt-1
+          path: ${{ steps.app.outputs.zip }}
+          if-no-files-found: error
+        continue-on-error: true
+
+      - name: Upload portable ZIP (attempt 2)
+        id: upload-windows-2
+        if: steps.upload-windows-1.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}-attempt-2
+          path: ${{ steps.app.outputs.zip }}
+          if-no-files-found: error
+        continue-on-error: true
+
+      - name: Upload portable ZIP (attempt 3)
+        if: steps.upload-windows-1.outcome == 'failure' && steps.upload-windows-2.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}-attempt-3
           path: ${{ steps.app.outputs.zip }}
           if-no-files-found: error
 
