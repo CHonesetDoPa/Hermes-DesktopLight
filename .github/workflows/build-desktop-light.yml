@@ -163,6 +163,23 @@ jobs:
           Write-Host "Source ref: $ref"
           Write-Host "Source commit: $sha"
 
+      # Windows arm64 has no prebuilt wheels for the native closure, so a fresh
+      # runner compiles static OpenSSL through vcpkg and the Rust wheels
+      # through uv (about ten minutes). Keep the desktop inputs across runs;
+      # pnpm/store is left out: it is 16s of install for ~650 MiB per arch.
+      - name: Restore desktop inputs cache
+        id: desktop-inputs
+        uses: actions/cache@v6
+        with:
+          path: |
+            hermes-source/.cache/desktop-inputs/tools
+            hermes-source/.cache/desktop-inputs/python
+            hermes-source/.cache/desktop-inputs/native
+            hermes-source/.cache/desktop-inputs/packager
+          key: desktop-inputs-v1-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('hermes-source/pyproject.toml', 'hermes-source/uv.lock', 'hermes-source/pnpm-lock.yaml') }}
+          restore-keys: |
+            desktop-inputs-v1-${{ runner.os }}-${{ matrix.arch }}-
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
