@@ -194,16 +194,19 @@ jobs:
       # Package the already-built Light desktop as an unpacked app.
       # pnpm run pack runs its own `pnpm run build`, which re-writes the install
       # stamp and the electron-builder identity from the environment. It must
-      # repeat the identity the official desktop.py build uses (light variant,
-      # commit build, pyproject version); with HERMES_DESKTOP_VARIANT unset the
-      # stamp falls back to "bootstrap" and the package ships a local
-      # This device connection again.
+      # repeat the official desktop.py build's identity: the light variant with
+      # the stable Light identity (display name "Hermes Light", executable
+      # "Hermes Light.exe", no commit-build hash suffix) and the pyproject
+      # version. The stamp keeps upstream provenance by pinning GITHUB_SHA to
+      # the upstream commit. With HERMES_DESKTOP_VARIANT unset the stamp falls
+      # back to "bootstrap" and the package ships a local This device
+      # connection again.
       - name: Package unpacked Windows application
         shell: pwsh
         working-directory: hermes-source
         env:
           HERMES_DESKTOP_VARIANT: light
-          HERMES_BUILD_COMMIT: ${{ needs.resolve-upstream-release.outputs.expected_sha }}
+          EXPECTED_SOURCE_SHA: ${{ needs.resolve-upstream-release.outputs.expected_sha }}
         run: |
           $version = (python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])" | Out-String).Trim()
 
@@ -211,8 +214,10 @@ jobs:
             throw "Could not read the upstream project version from pyproject.toml."
           }
 
+          $env:GITHUB_SHA = $env:EXPECTED_SOURCE_SHA
+          $env:GITHUB_REF_NAME = ""
           $env:HERMES_PAYLOAD_VERSION = $version
-          Write-Host "Packaging Light commit build $env:HERMES_BUILD_COMMIT (version $version)."
+          Write-Host "Packaging Light build $env:EXPECTED_SOURCE_SHA (version $version)."
           pnpm --filter hermes run pack
 
       - name: Locate and validate portable application
@@ -221,6 +226,7 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
           UNPACKED_DIR: ${{ matrix.unpacked }}
+          EXPECTED_SOURCE_SHA: ${{ needs.resolve-upstream-release.outputs.expected_sha }}
         run: |
           $releaseDir = Join-Path $env:GITHUB_WORKSPACE "hermes-source/apps/desktop/release"
 
@@ -234,9 +240,9 @@ jobs:
             throw "Desktop unpacked directory not found: $unpackedDir"
           }
 
-          # Light commit builds name the executable after the build identity
-          # (e.g. hermes-light-d877855.exe), so match the Hermes root exe by
-          # pattern instead of a hard-coded name.
+          # The stable Light identity names the executable "Hermes Light.exe";
+          # match the root Hermes* exe by pattern so the name can change with
+          # the variant without breaking the lookup.
           $exe = Get-ChildItem -Path $unpackedDir -Filter "*.exe" -File |
             Where-Object { $_.Name -match '(?i)^hermes' } |
             Select-Object -First 1
@@ -281,7 +287,11 @@ jobs:
             throw "Staged Windows application is not the Light variant (install-stamp payload: $($stamp.payload))."
           }
 
-          Write-Host "Variant stamp checked: $($stamp.payload)"
+          if ($stamp.commit -ne $env:EXPECTED_SOURCE_SHA) {
+            throw "Staged Windows application stamp commit $($stamp.commit) does not match the upstream commit $($env:EXPECTED_SOURCE_SHA)."
+          }
+
+          Write-Host "Variant stamp checked: $($stamp.payload) at $($stamp.commit)"
 
           $zip = Join-Path $env:GITHUB_WORKSPACE "Hermes-DesktopLight-Windows-$($env:ARCH).zip"
 
