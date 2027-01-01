@@ -450,7 +450,7 @@ jobs:
           claim_object=""
           if [[ "$SOURCE_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             claim_tag="rc.1-v$SOURCE_VERSION"
-            git -C hermes-source tag -f -a "$claim_tag" -m "Local claim for $SOURCE_VERSION" "$EXPECTED_SOURCE_SHA"
+            git -C hermes-source -c user.name="Hermes Desktop Light Builder" -c user.email="hermes-desktop-light@users.noreply.github.com" tag -f -a "$claim_tag" -m "Local claim for $SOURCE_VERSION" "$EXPECTED_SOURCE_SHA"
             claim_object=$(git -C hermes-source rev-parse "refs/tags/$claim_tag")
           fi
           {
