@@ -4,6 +4,12 @@
 **A lightweight portable desktop client for connecting to a remote Hermes Agent.**
 
 [![Build Light](https://github.com/CHonesetDoPa/Hermes-DesktopLight/actions/workflows/build-desktop-light.yml/badge.svg)](https://github.com/CHonesetDoPa/Hermes-DesktopLight/actions/workflows/build-desktop-light.yml)
+[![Latest release](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FCHonesetDoPa%2FHermes-DesktopLight%2Freleases%2Flatest&query=%24.name&label=latest%20release)](https://github.com/CHonesetDoPa/Hermes-DesktopLight/releases)
+[![Downloads](https://img.shields.io/github/downloads/CHonesetDoPa/Hermes-DesktopLight/total)](https://github.com/CHonesetDoPa/Hermes-DesktopLight/releases)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%C2%B7%20Linux%20(x64%2C%20arm64)-blue)](https://github.com/CHonesetDoPa/Hermes-DesktopLight/releases)
+[![Variant light](https://img.shields.io/badge/variant-light-brightgreen)](https://github.com/CHonesetDoPa/Hermes-DesktopLight)
+[![License CC0-1.0](https://img.shields.io/badge/license-CC0--1.0-lightgrey)](https://github.com/CHonesetDoPa/Hermes-DesktopLight/blob/main/LICENSE)
+[![Unofficial community build](https://img.shields.io/badge/build-unofficial%20community%20edition-yellow)](https://github.com/CHonesetDoPa/Hermes-DesktopLight)
 
 Hermes Desktop Light is an unofficial community-built desktop package for Windows (x64, arm64) and Linux (x64, arm64), based on the official [NousResearch Hermes Agent](https://github.com/NousResearch/hermes-agent) project.
 

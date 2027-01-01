@@ -4,6 +4,12 @@
 **轻量级便携桌面客户端，连接部署在远程服务器上的 Hermes Agent。**
 
 [![Build Light](https://github.com/CHonesetDoPa/Hermes-DesktopLight/actions/workflows/build-desktop-light.yml/badge.svg)](https://github.com/CHonesetDoPa/Hermes-DesktopLight/actions/workflows/build-desktop-light.yml)
+[![Latest release](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FCHonesetDoPa%2FHermes-DesktopLight%2Freleases%2Flatest&query=%24.name&label=latest%20release)](https://github.com/CHonesetDoPa/Hermes-DesktopLight/releases)
+[![Downloads](https://img.shields.io/github/downloads/CHonesetDoPa/Hermes-DesktopLight/total)](https://github.com/CHonesetDoPa/Hermes-DesktopLight/releases)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%C2%B7%20Linux%20(x64%2C%20arm64)-blue)](https://github.com/CHonesetDoPa/Hermes-DesktopLight/releases)
+[![Variant light](https://img.shields.io/badge/variant-light-brightgreen)](https://github.com/CHonesetDoPa/Hermes-DesktopLight)
+[![License CC0-1.0](https://img.shields.io/badge/license-CC0--1.0-lightgrey)](https://github.com/CHonesetDoPa/Hermes-DesktopLight/blob/main/LICENSE)
+[![Unofficial community build](https://img.shields.io/badge/build-unofficial%20community%20edition-yellow)](https://github.com/CHonesetDoPa/Hermes-DesktopLight)
 
 Hermes Desktop Light 是基于官方 [NousResearch Hermes Agent](https://github.com/NousResearch/hermes-agent) 项目构建的非官方社区版本，支持 Windows（x64、arm64）与 Linux（x64、arm64）。
 
