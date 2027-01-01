@@ -193,9 +193,14 @@ jobs:
 
       # Package the already-built Light desktop as an unpacked app.
       # pnpm run pack uses electron-builder's --dir mode, not an installer.
+      # Its `pnpm run build` step re-runs write-build-stamp.mjs, which reads
+      # HERMES_DESKTOP_VARIANT and falls back to "bootstrap" when it is unset:
+      # without this env the rebuild silently replaces the Light stamp.
       - name: Package unpacked Windows application
         shell: pwsh
         working-directory: hermes-source
+        env:
+          HERMES_DESKTOP_VARIANT: light
         run: |
           pnpm --filter hermes run pack
 
@@ -240,6 +245,23 @@ jobs:
           if ($pythonFiles) {
             throw "Possible Python runtime found in Light package."
           }
+
+          # The artifact stamp is the only thing that makes the app remote-only
+          # (isLightVariant() === stamp.payload === "light"). Refuse a package
+          # that was rebuilt as another variant.
+          $stampPath = Join-Path $stageDir "resources/install-stamp.json"
+
+          if (!(Test-Path $stampPath)) {
+            throw "install-stamp.json missing from the staged Windows application."
+          }
+
+          $stamp = Get-Content -Raw $stampPath | ConvertFrom-Json
+
+          if ($stamp.payload -ne "light") {
+            throw "Staged Windows application is not the Light variant (install-stamp payload: $($stamp.payload))."
+          }
+
+          Write-Host "Variant stamp checked: $($stamp.payload)"
 
           $zip = Join-Path $env:GITHUB_WORKSPACE "Hermes-DesktopLight-Windows-$($env:ARCH).zip"
 
@@ -449,16 +471,16 @@ jobs:
         env:
           SOURCE_REF: ${{ needs.resolve-upstream-release.outputs.source_ref }}
           EXPECTED_SOURCE_SHA: ${{ needs.resolve-upstream-release.outputs.expected_sha }}
-          BUILD_DATE: ${{ github.run_started_at }}
           WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BUILD_REPOSITORY: ${{ github.repository }}
           RELEASE_NAME: ${{ inputs.release_name }}
-          TRIGGER_EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
+          import datetime
           import os
           import pathlib
+          import re
 
           source_ref = os.environ["SOURCE_REF"]
           sha = os.environ["EXPECTED_SOURCE_SHA"]
@@ -470,12 +492,15 @@ jobs:
           if not artifacts:
               raise SystemExit("no release artifacts were downloaded")
 
+          # github.run_started_at arrives empty here, so stamp the build time locally.
+          build_date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
           template = pathlib.Path("release.md").read_text(encoding="utf-8")
           replacements = {
               "{{SOURCE_REF}}": source_ref,
               "{{SOURCE_COMMIT}}": sha,
               "{{SHORT_SHA}}": sha[:7],
-              "{{BUILD_DATE}}": os.environ["BUILD_DATE"],
+              "{{BUILD_DATE}}": build_date,
               "{{WORKFLOW_URL}}": os.environ["WORKFLOW_URL"],
               "{{BUILD_REPOSITORY}}": os.environ["BUILD_REPOSITORY"],
               "{{ARTIFACTS}}": "\n".join(f"- **{name}**" for name in artifacts),
@@ -491,10 +516,10 @@ jobs:
           )
           name = os.environ.get("RELEASE_NAME", "").strip()
           if not name:
-              if os.environ.get("TRIGGER_EVENT") == "schedule":
-                  name = f"Hermes Desktop Light ({source_ref})"
-              else:
-                  name = f"Hermes Desktop Light ({sha[:7]})"
+              # Name the release after the upstream version (v1.1.2); a branch source
+              # keeps its name plus the short commit so builds stay distinguishable.
+              label = source_ref if re.match(r"^v?\d", source_ref) else f"{source_ref} @ {sha[:7]}"
+              name = f"Hermes Desktop Light ({label})"
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
               handle.write(f"release_tag={tag}\n")
