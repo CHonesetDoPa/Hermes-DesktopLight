@@ -192,16 +192,27 @@ jobs:
             --variant=light
 
       # Package the already-built Light desktop as an unpacked app.
-      # pnpm run pack uses electron-builder's --dir mode, not an installer.
-      # Its `pnpm run build` step re-runs write-build-stamp.mjs, which reads
-      # HERMES_DESKTOP_VARIANT and falls back to "bootstrap" when it is unset:
-      # without this env the rebuild silently replaces the Light stamp.
+      # pnpm run pack runs its own `pnpm run build`, which re-writes the install
+      # stamp and the electron-builder identity from the environment. It must
+      # repeat the identity the official desktop.py build uses (light variant,
+      # commit build, pyproject version); with HERMES_DESKTOP_VARIANT unset the
+      # stamp falls back to "bootstrap" and the package ships a local
+      # This device connection again.
       - name: Package unpacked Windows application
         shell: pwsh
         working-directory: hermes-source
         env:
           HERMES_DESKTOP_VARIANT: light
+          HERMES_BUILD_COMMIT: ${{ needs.resolve-upstream-release.outputs.expected_sha }}
         run: |
+          $version = (python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])" | Out-String).Trim()
+
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Could not read the upstream project version from pyproject.toml."
+          }
+
+          $env:HERMES_PAYLOAD_VERSION = $version
+          Write-Host "Packaging Light commit build $env:HERMES_BUILD_COMMIT (version $version)."
           pnpm --filter hermes run pack
 
       - name: Locate and validate portable application
@@ -217,12 +228,21 @@ jobs:
             throw "Desktop release directory not found: $releaseDir"
           }
 
-          $exe = Get-ChildItem -Path $releaseDir -Filter "Hermes.exe" -Recurse -File |
-            Where-Object { $_.FullName -match [regex]::Escape($env:UNPACKED_DIR) } |
+          $unpackedDir = Join-Path $releaseDir $env:UNPACKED_DIR
+
+          if (!(Test-Path $unpackedDir -PathType Container)) {
+            throw "Desktop unpacked directory not found: $unpackedDir"
+          }
+
+          # Light commit builds name the executable after the build identity
+          # (e.g. hermes-light-d877855.exe), so match the Hermes root exe by
+          # pattern instead of a hard-coded name.
+          $exe = Get-ChildItem -Path $unpackedDir -Filter "*.exe" -File |
+            Where-Object { $_.Name -match '(?i)^hermes' } |
             Select-Object -First 1
 
           if (!$exe) {
-            throw "Hermes.exe was not found in the $($env:UNPACKED_DIR) directory."
+            throw "Hermes executable was not found in the $($env:UNPACKED_DIR) directory."
           }
 
           $appDir = $exe.Directory.FullName
@@ -231,8 +251,8 @@ jobs:
 
           Copy-Item -Path (Join-Path $appDir "*") -Destination $stageDir -Recurse -Force
 
-          if (!(Test-Path (Join-Path $stageDir "Hermes.exe"))) {
-            throw "Hermes.exe missing from portable staging directory."
+          if (!(Test-Path (Join-Path $stageDir $exe.Name))) {
+            throw "$($exe.Name) missing from portable staging directory."
           }
 
           # Basic payload checks. These do not replace a clean-machine runtime test.
