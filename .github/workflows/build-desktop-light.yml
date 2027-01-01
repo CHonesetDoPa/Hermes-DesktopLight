@@ -34,6 +34,7 @@ jobs:
     outputs:
       source_ref: ${{ steps.source.outputs.source_ref }}
       expected_sha: ${{ steps.source.outputs.expected_sha }}
+      source_version: ${{ steps.source.outputs.source_version }}
       already_released: ${{ steps.source.outputs.already_released }}
 
     steps:
@@ -101,9 +102,30 @@ jobs:
             echo "Manual build: $source_ref resolved to $expected_sha"
           fi
 
+          # The version a release build carries comes from its identity tag
+          # (vX.Y.Z -> X.Y.Z, canary.<stamp>-vX.Y.Z -> X.Y.Z+canary.<stamp>).
+          # A branch/commit source is a commit build: its version is the
+          # upstream pyproject at that commit. Never take main's pyproject for a
+          # tag build - it can lag the release tag (e.g. 1.0.6 while the release
+          # tag is v1.1.2).
+          if [[ "$source_ref" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            source_version="${BASH_REMATCH[1]}"
+          elif [[ "$source_ref" =~ ^(canary|commit)\.([0-9]{8}T[0-9]{6}Z)-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            source_version="${BASH_REMATCH[3]}+${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+          else
+            source_version=$(curl --fail --silent --show-error --retry 3 --retry-all-errors \
+              "https://raw.githubusercontent.com/NousResearch/hermes-agent/$expected_sha/pyproject.toml" |
+              python3 -c "import sys, tomllib; print(tomllib.loads(sys.stdin.buffer.read().decode('utf-8'))['project']['version'])")
+            if [[ ! "$source_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Could not resolve the upstream project version for $source_ref ($expected_sha): '$source_version'." >&2
+              exit 1
+            fi
+          fi
+
           {
             echo "source_ref=$source_ref"
             echo "expected_sha=$expected_sha"
+            echo "source_version=$source_version"
             echo "already_released=$already_released"
           } >> "$GITHUB_OUTPUT"
 
@@ -203,6 +225,8 @@ jobs:
         working-directory: hermes-source
         env:
           SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          SOURCE_REF: ${{ steps.source.outputs.source_ref }}
+          SOURCE_VERSION: ${{ needs.resolve-upstream-release.outputs.source_version }}
         run: |
           python scripts/bundles/desktop.py `
             "--commit=$env:SOURCE_SHA" `
@@ -224,11 +248,12 @@ jobs:
         env:
           HERMES_DESKTOP_VARIANT: light
           EXPECTED_SOURCE_SHA: ${{ needs.resolve-upstream-release.outputs.expected_sha }}
+          SOURCE_VERSION: ${{ needs.resolve-upstream-release.outputs.source_version }}
         run: |
-          $version = (python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])" | Out-String).Trim()
+          $version = $env:SOURCE_VERSION.Trim()
 
-          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') {
-            throw "Could not read the upstream project version from pyproject.toml."
+          if (-not $version -or $version -notmatch '^\d+\.\d+\.\d+(?:\+(canary|commit)\.\d{8}T\d{6}Z)?$') {
+            throw "Resolved upstream project version '$version' is not a valid payload version."
           }
 
           $env:GITHUB_SHA = $env:EXPECTED_SOURCE_SHA
@@ -244,6 +269,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
           UNPACKED_DIR: ${{ matrix.unpacked }}
           EXPECTED_SOURCE_SHA: ${{ needs.resolve-upstream-release.outputs.expected_sha }}
+          SOURCE_VERSION: ${{ needs.resolve-upstream-release.outputs.source_version }}
         run: |
           $releaseDir = Join-Path $env:GITHUB_WORKSPACE "hermes-source/apps/desktop/release"
 
@@ -308,7 +334,11 @@ jobs:
             throw "Staged Windows application stamp commit $($stamp.commit) does not match the upstream commit $($env:EXPECTED_SOURCE_SHA)."
           }
 
-          Write-Host "Variant stamp checked: $($stamp.payload) at $($stamp.commit)"
+          if ($stamp.displayVersion -ne $env:SOURCE_VERSION -or $stamp.baseVersion -ne $env:SOURCE_VERSION) {
+            throw "Staged Windows application version $($stamp.displayVersion) / $($stamp.baseVersion) does not match the upstream version $($env:SOURCE_VERSION)."
+          }
+
+          Write-Host "Variant stamp checked: $($stamp.payload) at $($stamp.commit), version $($stamp.displayVersion)"
 
           $zip = Join-Path $env:GITHUB_WORKSPACE "Hermes-DesktopLight-Windows-$($env:ARCH).zip"
 
@@ -403,6 +433,31 @@ jobs:
           echo "Source ref: $SOURCE_REF"
           echo "Source commit: $sha"
 
+      # desktop.py only takes a release tag's version from the tag itself when
+      # built with --tag, and a stable --tag build requires its rc.<N>-vX.Y.Z
+      # claim tag to exist. Make a local claim tag on the checked-out upstream
+      # commit so the Linux AppImage bakes the release version (e.g. 1.1.2)
+      # instead of main's stale pyproject version (1.0.6).
+      - name: Prepare build identity tag
+        id: identity
+        env:
+          SOURCE_REF: ${{ needs.resolve-upstream-release.outputs.source_ref }}
+          SOURCE_VERSION: ${{ needs.resolve-upstream-release.outputs.source_version }}
+          EXPECTED_SOURCE_SHA: ${{ needs.resolve-upstream-release.outputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          claim_tag=""
+          claim_object=""
+          if [[ "$SOURCE_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            claim_tag="rc.1-v$SOURCE_VERSION"
+            git -C hermes-source tag -f -a "$claim_tag" -m "Local claim for $SOURCE_VERSION" "$EXPECTED_SOURCE_SHA"
+            claim_object=$(git -C hermes-source rev-parse "refs/tags/$claim_tag")
+          fi
+          {
+            echo "claim_tag=$claim_tag"
+            echo "claim_object=$claim_object"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -435,11 +490,24 @@ jobs:
         working-directory: hermes-source
         env:
           SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          SOURCE_REF: ${{ steps.source.outputs.source_ref }}
+          SOURCE_VERSION: ${{ needs.resolve-upstream-release.outputs.source_version }}
+          RELEASE_CLAIM_TAG: ${{ steps.identity.outputs.claim_tag }}
+          RELEASE_CLAIM_OBJECT: ${{ steps.identity.outputs.claim_object }}
         run: |
           set -euo pipefail
-          python3 scripts/bundles/desktop.py \
-            "--commit=$SOURCE_SHA" \
-            --variant=light
+          # A release tag source builds with --tag so the baked version comes
+          # from the tag (X.Y.Z); branches/commits use --commit (pyproject).
+          if [[ "$SOURCE_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+             [[ "$SOURCE_REF" =~ ^(canary|commit)\.[0-9]{8}T[0-9]{6}Z-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            python3 scripts/bundles/desktop.py \
+              "--tag=$SOURCE_REF" \
+              --variant=light
+          else
+            python3 scripts/bundles/desktop.py \
+              "--commit=$SOURCE_SHA" \
+              --variant=light
+          fi
 
       - name: Locate and validate AppImage
         id: app
